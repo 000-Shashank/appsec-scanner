@@ -51,6 +51,8 @@ CWE = {
     "open_redirect": "CWE-601",
     "eval": "CWE-95",
     "csrf": "CWE-352",
+    "cookie": "CWE-1004",
+    "auth": "CWE-287",
 }
 
 

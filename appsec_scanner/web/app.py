@@ -21,8 +21,9 @@ except Exception as exc:  # pragma: no cover
     )
 
 from ..config import ScanConfig
+from ..engines.auth import AuthConfig
 from ..models import ScanResult
-from ..reporting import render_html
+from ..reporting import render_html, write_pdf
 from ..reporting.sarif_report import build_sarif
 from ..scanner import Scanner
 
@@ -65,12 +66,22 @@ def start_scan(
     ai_base_url: str = Form(""),
     max_pages: int = Form(40),
     insecure: Optional[str] = Form(None),
+    auth_cookie: str = Form(""),
+    auth_bearer: str = Form(""),
+    auth_header: str = Form(""),
+    logged_in_marker: str = Form(""),
 ) -> JSONResponse:
+    auth_cfg = AuthConfig.from_strings(
+        cookie=auth_cookie.strip(), bearer=auth_bearer.strip(),
+        headers=[h for h in auth_header.split("\n") if h.strip()],
+        logged_in_marker=logged_in_marker.strip(),
+    )
     cfg = ScanConfig(
         target=target.strip(), mode=mode,
         ai_provider=ai_provider, ai_model=ai_model.strip(),
         ai_api_key=ai_key.strip(), ai_base_url=ai_base_url.strip(),
         max_pages=max_pages, verify_tls=(insecure is None),
+        auth=auth_cfg if auth_cfg.enabled else None,
     )
     job_id = uuid.uuid4().hex[:12]
     with _LOCK:
@@ -111,6 +122,21 @@ def result_json(job_id: str) -> JSONResponse:
     return JSONResponse(job["result"].to_dict())
 
 
+@app.get("/result/{job_id}.pdf")
+def result_pdf(job_id: str) -> Response:
+    with _LOCK:
+        job = _JOBS.get(job_id)
+    if not job or job.get("result") is None:
+        return JSONResponse({"error": "not ready"}, status_code=404)
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as td:
+        path = write_pdf(job["result"], str(Path(td) / "report.pdf"))
+        data = Path(path).read_bytes()
+    return Response(data, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="appsec-report-{job_id}.pdf"'})
+
+
 @app.get("/result/{job_id}.sarif")
 def result_sarif(job_id: str) -> Response:
     with _LOCK:
@@ -147,6 +173,9 @@ button:disabled{opacity:.5;cursor:default}
 .bar a{color:var(--accent);text-decoration:none;font-size:14px;border:1px solid var(--line);padding:8px 14px;border-radius:8px}
 .note{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.5}
 .pill{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:700;color:#fff;margin-right:5px}
+details.auth{margin-top:16px;border:1px solid var(--line);border-radius:8px;padding:10px 14px}
+details.auth summary{cursor:pointer;font-size:13px;color:var(--muted);font-weight:600}
+details.auth[open] summary{margin-bottom:4px}
 </style></head><body><div class="wrap">
 <h1>🛡️ AppSec Scanner</h1>
 <p class="sub">Hybrid SAST + DAST with pluggable AI triage (Claude · Gemini · OpenAI · Ollama).</p>
@@ -174,6 +203,20 @@ button:disabled{opacity:.5;cursor:default}
       <div><label>AI base URL (Ollama / self-hosted)</label><input name="ai_base_url" placeholder="http://localhost:11434"></div>
       <div></div>
     </div>
+
+    <details class="auth"><summary>Authenticated scan (optional)</summary>
+      <div class="row">
+        <div><label>Cookie header</label><input name="auth_cookie" placeholder="session=abc; csrf=xyz"></div>
+        <div><label>Bearer token</label><input name="auth_bearer" type="password" placeholder="eyJhbGciOi…"></div>
+      </div>
+      <div class="row">
+        <div><label>Extra header</label><input name="auth_header" placeholder="X-API-Key: value"></div>
+        <div><label>Logged-in marker</label><input name="logged_in_marker" placeholder="Sign out"></div>
+      </div>
+      <div class="note" style="margin-top:10px">The session is verified before crawling, and
+      logout/delete links are never followed. Credentials are held in memory for this scan only.</div>
+    </details>
+
     <label class="check"><input type="checkbox" name="insecure"> Skip TLS verification (lab targets)</label>
     <button type="submit" id="go">Start scan</button>
   </form>
@@ -208,6 +251,7 @@ f.addEventListener('submit', async e=>{
         ' findings — '+Object.entries(c).filter(([k,v])=>v).map(([k,v])=>k+':'+v).join(' · ');
       links.classList.remove('hidden');
       links.innerHTML='<a href="/result/'+job_id+'" target="_blank">📄 HTML report</a>'+
+        '<a href="/result/'+job_id+'.pdf" target="_blank">⬇ PDF</a>'+
         '<a href="/result/'+job_id+'.json" target="_blank">{ } JSON</a>'+
         '<a href="/result/'+job_id+'.sarif" target="_blank">SARIF</a>';
     } else if(s.status==='error'){clearInterval(poll); go.disabled=false;

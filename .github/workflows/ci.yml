@@ -36,8 +36,10 @@ jobs:
       - name: Install
         run: pip install -e .
       - name: SAST self-scan (SARIF)
+        # Scans the package only — tests/ and demo_app/ contain deliberate
+        # vulnerable fixtures that would otherwise dominate the report.
         run: |
-          python -m appsec_scanner . --mode sast --ai heuristic -o reports || true
+          python -m appsec_scanner appsec_scanner --mode sast --ai heuristic -o reports || true
       - name: Upload SARIF to code scanning
         uses: github/codeql-action/upload-sarif@v3
         with:

@@ -16,8 +16,8 @@ import statistics
 import time
 from urllib.parse import urlparse
 
-from ..config import ScanConfig
 from ..models import Finding, Severity
+from .auth import AuthConfig, AuthManager
 from .crawler import Crawler, Endpoint
 from .http_client import HttpClient, Response
 
@@ -62,35 +62,64 @@ SECURITY_HEADERS = {
 
 
 class DastEngine:
-    def __init__(self, config: ScanConfig):
+    def __init__(self, config):
         self.config = config
         self.client = HttpClient(
             timeout=config.timeout, user_agent=config.user_agent,
             verify_tls=config.verify_tls, delay=config.delay,
         )
+        self.auth = AuthManager(getattr(config, "auth", None) or AuthConfig(),
+                                self.client)
         self.findings: list[Finding] = []
         self.errors: list[str] = []
         self.stats: dict = {}
 
     def run(self) -> tuple[list[Finding], dict, list[str]]:
         target = self.config.target
+
+        # 0. Establish the authenticated session, if one was configured.
+        if self.auth.enabled:
+            self.auth.apply()
+            if self.auth.config.login_url:
+                self.auth.login()
+            self.auth.verify(target)
+            self.stats["authenticated"] = self.auth.session_verified
+
         # 1. Crawl.
         crawler = Crawler(
             self.client, self.config.max_pages, self.config.max_depth,
             self.config.same_host_only,
+            avoid_unsafe_links=getattr(self.config, "avoid_unsafe_links", True),
         )
         endpoints = crawler.crawl(target)
         self.stats["pages_crawled"] = len(crawler.visited)
         self.stats["endpoints_found"] = len(endpoints)
+        if crawler.skipped:
+            self.stats["unsafe_links_skipped"] = len(crawler.skipped)
 
-        # 2. Header checks on every crawled page (dedupe by origin).
+        # 2. Header + cookie checks on crawled pages (deduped by origin).
+        pages = crawler.pages or [self.client.get(target)]
         if self.config.test_headers:
-            self._check_headers(crawler.pages or [self.client.get(target)])
+            self._check_headers(pages)
+        for resp in pages:
+            if resp and resp.ok:
+                self.auth.audit_cookies(resp)
 
         # 3. Active param tests.
-        for ep in endpoints:
+        recheck = max(1, getattr(self.config, "recheck_session_every", 10))
+        for i, ep in enumerate(endpoints):
             if not ep.params:
                 continue
+            # Detect a session that dropped mid-scan rather than reporting noise.
+            if (self.auth.enabled and self.auth.session_verified
+                    and i and i % recheck == 0):
+                probe = self.client.get(target)
+                if probe.ok and self.auth.looks_logged_out(probe):
+                    self.errors.append(
+                        f"authenticated session lost after {i} endpoints; "
+                        "remaining results reflect an unauthenticated view")
+                    self.auth.session_verified = False
+                    self.stats["session_lost_at_endpoint"] = i
             if self.config.test_sqli:
                 self._test_sqli(ep)
             if self.config.test_xss:
@@ -107,6 +136,9 @@ class DastEngine:
                     self._test_xss(ep)
 
         self.stats["requests_note"] = "active tests mutate params only; non-destructive"
+        # Fold in auth-layer findings (cookie hygiene, session failures).
+        self.findings.extend(self.auth.findings)
+        self.errors.extend(self.auth.errors)
         return self.findings, self.stats, self.errors
 
     # -- header checks -----------------------------------------------------

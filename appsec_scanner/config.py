@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from typing import Optional
+
+from .engines.auth import AuthConfig
 
 
 @dataclass
@@ -21,6 +24,11 @@ class ScanConfig:
     test_xss: bool = True
     test_headers: bool = True
     verify_tls: bool = True
+    avoid_unsafe_links: bool = True        # never crawl logout/delete links
+
+    # --- authenticated scanning ---
+    auth: Optional[AuthConfig] = None
+    recheck_session_every: int = 10        # re-verify session every N endpoints
 
     # --- SAST options ---
     sast_path: str = ""

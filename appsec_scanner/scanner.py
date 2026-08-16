@@ -9,7 +9,7 @@ from .config import ScanConfig
 from .engines.dast import DastEngine
 from .engines.sast import SastEngine
 from .models import ScanResult, utcnow_iso
-from .reporting import write_html, write_json, write_sarif
+from .reporting import write_html, write_json, write_pdf, write_sarif
 
 
 ProgressCb = Optional[Callable[[str], None]]
@@ -63,14 +63,26 @@ class Scanner:
         self.progress("Scan complete.")
         return result
 
-    def write_reports(self, result: ScanResult, out_dir: Optional[str] = None) -> dict:
+    def write_reports(self, result: ScanResult, out_dir: Optional[str] = None,
+                      formats: Optional[list] = None) -> dict:
         out = Path(out_dir or self.config.out_dir)
         out.mkdir(parents=True, exist_ok=True)
-        paths = {
-            "json": write_json(result, str(out / "report.json")),
-            "sarif": write_sarif(result, str(out / "report.sarif")),
-            "html": write_html(result, str(out / "report.html")),
+        writers = {
+            "json": (write_json, "report.json"),
+            "sarif": (write_sarif, "report.sarif"),
+            "html": (write_html, "report.html"),
+            "pdf": (write_pdf, "report.pdf"),
         }
+        wanted = formats or list(writers)
+        paths = {}
+        for fmt in wanted:
+            if fmt not in writers:
+                continue
+            fn, name = writers[fmt]
+            try:
+                paths[fmt] = fn(result, str(out / name))
+            except Exception as exc:  # noqa: BLE001
+                result.errors.append(f"failed to write {fmt} report: {exc}")
         return paths
 
 

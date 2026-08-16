@@ -51,16 +51,32 @@ class _LinkFormParser(HTMLParser):
             self._cur_form = None
 
 
+# Links that would end an authenticated session or mutate state. A crawler
+# that follows these logs itself out one page into the scan, or worse, deletes
+# data on the target — so they are never queued.
+UNSAFE_LINK_RE = re.compile(
+    r"(log[\-_]?out|sign[\-_]?out|log[\-_]?off|/logout|/signout|"
+    r"delete|destroy|/remove|revoke|deactivate|unsubscribe|"
+    r"reset[\-_]?password|purge|wipe)",
+    re.IGNORECASE,
+)
+
+
 class Crawler:
     def __init__(self, client: HttpClient, max_pages: int = 40, max_depth: int = 2,
-                 same_host_only: bool = True):
+                 same_host_only: bool = True, avoid_unsafe_links: bool = True):
         self.client = client
         self.max_pages = max_pages
         self.max_depth = max_depth
         self.same_host_only = same_host_only
+        self.avoid_unsafe_links = avoid_unsafe_links
         self.visited: set[str] = set()
+        self.skipped: list[str] = []
         self.endpoints: dict[str, Endpoint] = {}
         self.pages: list[Response] = []
+
+    def _is_unsafe(self, url: str) -> bool:
+        return bool(self.avoid_unsafe_links and UNSAFE_LINK_RE.search(url))
 
     def crawl(self, start_url: str) -> list[Endpoint]:
         host = urlparse(start_url).netloc
@@ -90,6 +106,9 @@ class Crawler:
                     continue
                 if self.same_host_only and urlparse(nxt).netloc != host:
                     continue
+                if self._is_unsafe(nxt):
+                    self.skipped.append(nxt)
+                    continue
                 if nxt not in self.visited:
                     queue.append((nxt, depth + 1))
         return list(self.endpoints.values())
@@ -106,6 +125,9 @@ class Crawler:
         for form in forms:
             action = urljoin(page_url, form["action"]) if form["action"] else page_url
             if not action.startswith(("http://", "https://")):
+                continue
+            if self._is_unsafe(action):
+                self.skipped.append(action)
                 continue
             ep = Endpoint(
                 url=action.split("?", 1)[0],

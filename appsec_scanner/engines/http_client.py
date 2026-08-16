@@ -40,9 +40,21 @@ class HttpClient:
         self.user_agent = user_agent
         self.verify_tls = verify_tls
         self.delay = delay
+        self.extra_headers: dict = {}
         if _HAVE_REQUESTS:
             self._session = requests.Session()
             self._session.headers.update({"User-Agent": user_agent})
+
+    @property
+    def has_cookie_jar(self) -> bool:
+        """True when the backend persists cookies across requests by itself."""
+        return _HAVE_REQUESTS
+
+    def set_headers(self, headers: dict) -> None:
+        """Attach headers (auth/cookies) to every subsequent request."""
+        self.extra_headers.update(headers)
+        if _HAVE_REQUESTS:
+            self._session.headers.update(headers)
 
     def request(self, method: str, url: str, params=None, data=None) -> Response:
         if self.delay:
@@ -80,8 +92,9 @@ class HttpClient:
         if params:
             url = url + ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
         body = urllib.parse.urlencode(data).encode() if data else None
-        req = urllib.request.Request(url, data=body, method=method,
-                                     headers={"User-Agent": self.user_agent})
+        headers = {"User-Agent": self.user_agent}
+        headers.update(self.extra_headers)
+        req = urllib.request.Request(url, data=body, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 text = resp.read().decode("utf-8", "replace")
