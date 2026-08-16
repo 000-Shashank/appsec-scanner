@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "appsec-scanner"
+version = "0.1.0"
+description = "AI-based SAST + DAST application security scanner with pluggable LLM triage (Claude, Gemini, OpenAI, Ollama)."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Shashank N" }]
+keywords = ["security", "sast", "dast", "owasp", "scanner", "devsecops", "appsec"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Topic :: Security",
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+]
+# Core has NO hard dependencies (stdlib-only). Extras add convenience/UX.
+dependencies = []
+
+[project.optional-dependencies]
+http = ["requests>=2.28"]
+web = ["fastapi>=0.104", "uvicorn>=0.24", "python-multipart>=0.0.6"]
+demo = ["flask>=2.2"]
+dev = ["pytest>=7.0", "requests>=2.28", "fastapi>=0.104", "uvicorn>=0.24",
+       "python-multipart>=0.0.6", "flask>=2.2", "httpx>=0.24"]
+
+[project.urls]
+Homepage = "https://github.com/000-Shashank/appsec-scanner"
+Repository = "https://github.com/000-Shashank/appsec-scanner"
+
+[project.scripts]
+appsec-scanner = "appsec_scanner.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["appsec_scanner*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

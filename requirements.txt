@@ -1,0 +1,6 @@
+# Core scanner is stdlib-only. These extras improve the experience:
+requests>=2.28        # faster/robust HTTP for DAST (falls back to urllib if absent)
+fastapi>=0.104        # web UI
+uvicorn>=0.24         # ASGI server for the web UI
+python-multipart>=0.0.6  # form handling for the web UI
+flask>=2.2            # only needed to run the local demo target app
